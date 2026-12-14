@@ -1,0 +1,6 @@
+# Add to %USERPROFILE%\.grok\config.toml (install.ps1 does this for you).
+# The command must be a bare path with NO arguments and forward slashes (see README: "What we found").
+[ui.status_line]
+type = "command"
+command = 'C:/Users/<you>/.grok/statusline-usage.cmd'
+refresh_interval = 300

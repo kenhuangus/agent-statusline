@@ -1,0 +1,5 @@
+statusline-usage-cache.json
+statusline-last-payload.json
+statusline-refresh.lock
+*.tmp
+*.bak*
