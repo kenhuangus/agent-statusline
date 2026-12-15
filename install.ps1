@@ -1,11 +1,11 @@
-# install.ps1 - install the status lines for Grok Build / Cursor agent, agy (Antigravity CLI) and Codex CLI,
+# install.ps1 - install the status lines for Grok Build / Cursor agent, agy (Antigravity CLI), Codex CLI and OpenCode,
 # plus the one-word `usage` command. Windows PowerShell 5.1+. Backs up every config it touches.
 #
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1            # everything
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Only grok # grok | agy | codex | usage
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Only grok # grok | agy | codex | opencode | usage
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'grok', 'agy', 'codex', 'usage')]
+    [ValidateSet('all', 'grok', 'agy', 'codex', 'opencode', 'usage')]
     [string]$Only = 'all'
 )
 $ErrorActionPreference = 'Stop'
@@ -78,6 +78,28 @@ if ($Only -in 'all', 'codex') {
             Write-Host '  registered MCP server session-awareness-statusline'
         }
         Write-Host '  In Codex: /statusline > Choose a status line provider > Session awareness'
+    }
+}
+
+if ($Only -in 'all', 'opencode') {
+    Write-Host 'OpenCode TUI plugin'
+    $odir = Join-Path $env:USERPROFILE '.config\opencode'
+    if (-not (Test-Path $odir)) { Write-Warning "  $odir not found - is OpenCode installed? Skipping." }
+    else {
+        $dst = Join-Path $odir 'plugins\session-awareness-statusline'
+        New-Item -ItemType Directory -Force $dst | Out-Null
+        Copy-Item "$here\opencode\session-awareness-statusline.tsx" (Join-Path $dst 'tui.tsx') -Force
+        $cfg = Join-Path $odir 'tui.json'
+        $url = 'file:///' + (& $fwd (Join-Path $dst 'tui.tsx'))
+        $json = if (Test-Path $cfg) { Get-Content $cfg -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+        $list = if ($json.PSObject.Properties['plugin']) { @($json.plugin) } else { @() }
+        if ($list -contains $url) { Write-Host '  already listed in tui.json' }
+        else {
+            Backup-File $cfg
+            if ($json.PSObject.Properties['plugin']) { $json.plugin = $list + $url } else { $json | Add-Member -NotePropertyName plugin -NotePropertyValue @($url) }
+            [IO.File]::WriteAllText($cfg, ($json | ConvertTo-Json -Depth 10))
+            Write-Host "  added plugin to $cfg"
+        }
     }
 }
 
