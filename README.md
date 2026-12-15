@@ -1,11 +1,11 @@
 # agent-statusline
 
-Session-awareness status lines for terminal coding agents on Windows. Each agent gets one line at the bottom of its terminal UI that shows:
+Session-awareness status lines for terminal coding agents on Windows: **Grok Build / Cursor agent**, **agy (Antigravity CLI)**, **Codex CLI** and **Claude Code**. Each agent gets a line at the bottom of its terminal UI that shows:
 
 - **Context**: tokens in the context window against the model's limit, as a bar and a percentage.
-- **Cost**: session cost, when the agent reports one.
-- **Plan quota**: how much of your plan's limit is **used** and how much is **left**, as a bar with both numbers spelled out, plus when it resets.
-- **Turn timer** (Grok): elapsed time of the running turn.
+- **Cost**: session cost (or credits), when the agent reports it.
+- **Plan quota**: how much of each plan limit is **used** and how much is **left**, as a bar with both numbers spelled out, plus when it resets.
+- **Activity**: a running turn timer (Grok) or the agent state (Codex).
 - **`consider /compact`** in red once context reaches 85%.
 
 Colours follow the `session-awareness` Claude Code mod: text is dim below 60%, yellow from 60% and red from 85%. In every bar, filled cells (`█`) are **used** and shaded cells (`░`) are **remaining**. Filled cells are green below 60%, so used and remaining stay distinguishable at low values.
@@ -14,15 +14,18 @@ Colours follow the `session-awareness` Claude Code mod: text is dim below 60%, y
 Grok Build / Cursor agent
 ctx ████░░░░░░ 82.4k/200.0k 41% · $1.37 · month ██░░░░░░░░ 20% used / 80% left · resets Jan 5 · turn 34s
 
-agy (Antigravity CLI): line 1 = active model group, line 2 = the other group
+agy (Antigravity CLI): line 1 = the active model group, line 2 = the other group
 ctx █░░░░░░░░░ 120.0k/1.0M 12% · Gemini 5h █░░░░░░░ 6% used/94% left (resets 22:25) wk █░░░░░░░ 2% used/98% left (resets Dec 20)
 Claude/GPT 5h ░░░░░░░░ 0% used/100% left wk ░░░░░░░░ 0% used/100% left
+
+Codex CLI
+ctx ███░░░░░░░ 82.4k/258.0k 32% · $0.41 · 5h ██░░░░░░ 23% used 77% left (resets 20:57) · wk █░░░░░░░ 7% used 93% left (resets Dec 20) · working
 
 Claude Code (session-awareness mod)
 ctx ████░░░░░░ 82.4k/200.0k 41% · $1.37 · 5h 23% · 7d 7%
 ```
 
-The repo also contains a `usage` command for any cmd window, which prints the Grok/Cursor plan limit with a used/remaining bar:
+The repo also contains a `usage` command for any cmd window. It prints the Grok/Cursor plan limit with a used/remaining bar:
 
 ```
 C:\> usage
@@ -36,29 +39,40 @@ C:\> usage
   Pay-as-you-go: disabled
 ```
 
-## Repository layout
+## Contents
 
-```
-agent-statusline/
-├── install.ps1                      Installs the Grok + agy status lines and the `usage` command (backs up configs)
-├── grok/
-│   ├── statusline-usage.ps1         Status line script (reads Grok's JSON payload on stdin)
-│   ├── statusline-usage.cmd         Argument-free launcher; Grok's config points here
-│   ├── config.example.toml          The [ui.status_line] block for ~/.grok/config.toml
-│   └── cli-usage/
-│       ├── agent-usage-bar.ps1      Used/remaining bar for `usage --json`
-│       └── usage.cmd                One-word `usage` command for cmd
-├── agy/
-│   ├── statusline-usage.ps1         Status line script (never blocks; draws from cache)
-│   ├── statusline-refresh.ps1       Detached quota refresher started by the script above
-│   └── settings.example.json        The statusLine block for ~/.gemini/antigravity-cli/settings.json
-└── claude/
-    └── session-awareness/           Claude Code mod (plugin): status line, band above the prompt, toasts
-```
+- [Supported agents](#supported-agents)
+- [Requirements](#requirements)
+- [Quick install](#quick-install)
+- [Install per agent](#install-per-agent): [Grok Build / Cursor agent](#grok-build--cursor-agent) · [agy](#agy-antigravity-cli) · [Codex CLI](#codex-cli) · [Claude Code](#claude-code) · [Cline](#cline-not-supported) · [`usage` command](#usage-command)
+- [How the agents differ](#how-the-agents-differ)
+- [What was found while debugging](#what-was-found-while-debugging)
+- [Testing without opening the agent](#testing-without-opening-the-agent)
+- [Troubleshooting](#troubleshooting)
+- [Removing it](#removing-it)
+- [Privacy and safety](#privacy-and-safety)
+- [Repository layout](#repository-layout)
 
-## Install
+## Supported agents
 
-Requirements: Windows 10/11 and Windows PowerShell 5.1, which ships with Windows. Run from cmd:
+| Agent | Tested version | Status | Mechanism |
+| --- | --- | --- | --- |
+| Grok Build / Cursor agent (`agent`, `grok`, `cursor-agent`) | Grok CLI 2.0.21 | Works | Command status line in `~/.grok/config.toml` |
+| agy (Antigravity CLI) | current as of Dec 2026 | Works | Command status line in `settings.json` |
+| Codex CLI | 0.171.0 | Works (experimental Codex feature) | MCP status line provider |
+| Claude Code | current | Works | `session-awareness` mod (plugin) |
+| Cline CLI | 3.0.76 | **Not supported** | Cline has no custom status line; see [Cline](#cline-not-supported) |
+
+## Requirements
+
+- Windows 10 or 11.
+- Windows PowerShell 5.1, which ships with Windows. PowerShell 7 isn't needed.
+- The agent CLIs you want to set up, installed and signed in.
+- Git, to clone the repo (or download it as a ZIP).
+
+## Quick install
+
+From cmd:
 
 ```bat
 git clone https://github.com/kenhuangus/agent-statusline.git
@@ -66,85 +80,218 @@ cd agent-statusline
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 ```
 
-`install.ps1 -Only grok`, `-Only agy` or `-Only usage` installs one piece. The installer copies the scripts next to each agent's config and adds the status line setting, saving a `.bak-<timestamp>` copy of every config file it changes first. If a status line is already configured, it leaves the config alone and prints the command to use. Agents read these settings at startup, so restart any open agent terminal afterwards.
+This sets up every agent it finds: Grok, agy, Codex and the `usage` command. Use `-Only grok`, `-Only agy`, `-Only codex` or `-Only usage` for one piece. The installer:
 
-**Claude Code**: install the mod from its marketplace:
+- copies the scripts next to each agent's config;
+- saves a `.bak-<timestamp>` copy of every config file before changing it;
+- leaves an existing status line setting alone and prints the value to use instead;
+- skips agents that aren't installed.
+
+Agents read these settings at startup, so restart any open agent terminal afterwards. Claude Code is installed from its plugin marketplace (see [Claude Code](#claude-code)).
+
+## Install per agent
+
+Each section below gives the manual steps; `install.ps1` performs the same steps. `<you>` is your Windows user name.
+
+### Grok Build / Cursor agent
+
+The `agent`, `grok` and `cursor-agent` commands all start the same program, `%USERPROFILE%\.grok\bin\agent-host.exe`, so one setup covers all three.
+
+1. Copy `grok\statusline-usage.ps1` and `grok\statusline-usage.cmd` to `%USERPROFILE%\.grok\`.
+2. Add this to `%USERPROFILE%\.grok\config.toml` (also in [`grok/config.example.toml`](grok/config.example.toml)):
+
+   ```toml
+   [ui.status_line]
+   type = "command"
+   command = 'C:/Users/<you>/.grok/statusline-usage.cmd'
+   refresh_interval = 300
+   ```
+
+   The command must be the bare path to the `.cmd` launcher, **with no arguments and with forward slashes**. Anything else fails on Windows; see findings 3 and 4 below.
+3. Start a new `agent` session. Run `grok inspect` to see any problems with the setting.
+
+Plan figures come from `agent-host.exe usage --json`, cached for 5 minutes in `%USERPROFILE%\.grok\statusline-usage-cache.json`. `refresh_interval = 300` keeps them current while a session sits idle.
+
+### agy (Antigravity CLI)
+
+1. Copy `agy\statusline-usage.ps1` and `agy\statusline-refresh.ps1` to `%USERPROFILE%\.gemini\antigravity-cli\`.
+2. Add a `statusLine` key to `%USERPROFILE%\.gemini\antigravity-cli\settings.json` (also in [`agy/settings.example.json`](agy/settings.example.json)):
+
+   ```json
+   "statusLine": {
+     "type": "command",
+     "command": "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/Users/<you>/.gemini/antigravity-cli/statusline-usage.ps1",
+     "padding": 0
+   }
+   ```
+
+3. Start a new `agy` session. `/statusline` toggles the line on and off.
+
+Quota comes from `agy usage --json`. The script always draws from a cache and refreshes it in a hidden background process when it is more than 2 minutes old (see finding 5). The first run after installing can show `quota unavailable` for a few seconds.
+
+### Codex CLI
+
+Codex draws custom status lines through an **MCP status line provider**: a small stdio server that Codex polls about once a second. Each poll carries a snapshot of the thread (context, cost, rate limits). `codex\statusline-provider.ps1` is that server, written in PowerShell.
+
+1. Copy `codex\statusline-provider.ps1` to `%USERPROFILE%\.codex\statusline\`.
+2. Turn on Codex's experimental status line feature:
+
+   ```bat
+   codex features enable tui_extensions_statusline
+   ```
+
+3. Register the provider as a global MCP server:
+
+   ```bat
+   codex mcp add session-awareness-statusline -- C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\<you>\.codex\statusline\statusline-provider.ps1
+   ```
+
+4. Start Codex, run `/statusline`, choose **Choose a status line provider**, then select **Session awareness (context, cost, plan limits)**. Codex saves the choice.
+
+Without a provider, Codex also has built-in status line items, which can be set under `[tui]` in `~/.codex/config.toml`, for example `status_line = ["model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]`. They show the same data without bars.
+
+### Claude Code
+
+The original `session-awareness` mod (source in [`claude/session-awareness`](claude/session-awareness)). It puts the line in Claude Code's status line and in a band above the prompt. It also shows a toast suggesting `/compact` at 85% context and one when a turn takes over two minutes.
 
 ```bat
 claude plugin install session-awareness --marketplace kenhuangus/mods
 ```
 
-The source is in [`claude/session-awareness`](claude/session-awareness).
+Or, at the prompt of a Claude Code session: `/plugin install session-awareness --marketplace kenhuangus/mods`.
 
-### Manual setup
+### Cline (not supported)
 
-| Agent | Config file | Setting |
-| --- | --- | --- |
-| Grok Build / Cursor agent | `%USERPROFILE%\.grok\config.toml` | [`grok/config.example.toml`](grok/config.example.toml) |
-| agy | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` | [`agy/settings.example.json`](agy/settings.example.json) |
-| Claude Code | plugin | `claude plugin install session-awareness --marketplace kenhuangus/mods` |
+Cline CLI 3.0.76 has no way to customise the status line or footer of its terminal UI:
 
-### Remove
+- Its settings (`~/.cline/data/settings/*.json`) have no status line or footer key.
+- Its extension points, `cline hook` (lifecycle hooks) and MCP servers, can add context to the conversation, but neither can draw in the TUI footer.
+- The binary does contain a `statusLine` / `refreshInterval` settings schema. Its surrounding text (`claude agents`, `--bg`) shows it belongs to the bundled Claude Agent SDK, which Cline uses for its `claude-code` provider. Cline's own TUI doesn't read it.
 
-- **Grok**: delete the `[ui.status_line]` block, or set `type = "disabled"`.
-- **agy**: delete the `statusLine` key, or toggle it with `/statusline` inside agy.
-- **`usage`**: delete `%USERPROFILE%\.local\bin\usage.cmd`.
+When signed in with the Cline provider, Cline's interactive screens show the account credit balance. That is the closest built-in equivalent. This repo will add Cline if a status line setting or footer extension appears in a later release.
 
-The `.bak-<timestamp>` files hold the configs as they were before installation.
+### `usage` command
+
+`usage` is a one-word command for cmd that shows the Grok/Cursor plan limit with a used/remaining bar.
+
+1. Copy `grok\cli-usage\agent-usage-bar.ps1` and `grok\cli-usage\usage.cmd` to `%USERPROFILE%\.local\bin\`.
+2. Make sure `%USERPROFILE%\.local\bin` is on your user `PATH`; the installer adds it.
+3. Open a new cmd window and type `usage`.
 
 ## How the agents differ
 
-| | Grok Build / Cursor agent | agy (Antigravity CLI) | Claude Code |
-| --- | --- | --- | --- |
-| Commands | `agent`, `grok` and `cursor-agent` all launch `%USERPROFILE%\.grok\bin\agent-host.exe` | `agy` | `claude` |
-| Status line config | `[ui.status_line]` in `~/.grok/config.toml`: `type` = `builtin` / `command` / `disabled`, `command`, `padding`, `refresh_interval` | `statusLine` in `settings.json`: `type`, `command`, `padding`; toggled at runtime with `/statusline` | A mod (plugin) with hooks: `$.ui.status(...)` for the status line, `ui.render` for a band above the prompt, `$.ui.toast` for notifications |
-| Payload | JSON on stdin: `context_window.{context_tokens, context_window_size, used_percentage}`, `cost.total_cost_usd`, `model.display_name`, `turn.started_at_ms`, `trigger` (`state` or `refresh_interval`) | JSON on stdin using Claude Code's status line field names (`context_window.*`, `cost`, `model.display_name`, `workspace`), plus quota fields | `$.session.usage()` returns context tokens and window, cost, and `rateLimits` (`five_hour`, `seven_day`, `spend_limit`) |
-| Plan quota | Not in the payload. One **monthly** window from `agent usage --json`: `usedPercent`, `resetsAt` | Per model **group** (Gemini models; Claude and GPT models), each with a **5-hour** and a **weekly** window: `remaining_fraction`, `reset_time`. `agy usage --json` returns the same data | 5-hour and 7-day windows in `rateLimits[].percentUsed` |
-| How the CLI words it | `Monthly limit: 19%`, which is the **used** share, though the text doesn't say so | `Weekly Limit Remaining 98%`, which is the **remaining** share | `5h 23%`, which is the used share |
-| Refresh | On state changes and continuously during a turn (debounced 300 ms); `refresh_interval` adds a timer for idle sessions | On session events | On `session.start` and `turn.complete` |
-| Time limit per run | 10 s, then `[status line: timed out]` | Short. A slow script is killed and reported as `command failed: exit status 1 (stderr: )`, and the CLI gives up after 30 failures | n/a (runs in-process) |
-| Lines | Up to 5 | Multi-line output supported | One status line, plus the band |
-| How the command starts on Windows | A bare program path, started directly. A command line with arguments fails (see below) | A full command line with arguments works | n/a |
+| | Grok Build / Cursor agent | agy (Antigravity CLI) | Codex CLI | Claude Code |
+| --- | --- | --- | --- | --- |
+| Config | `[ui.status_line]` in `~/.grok/config.toml`: `type` = `builtin` / `command` / `disabled`, `command`, `padding`, `refresh_interval` | `statusLine` in `settings.json`: `type`, `command`, `padding`; `/statusline` toggles it | Feature `tui_extensions_statusline`, plus an MCP server picked in `/statusline`. Built-in items under `[tui] status_line` | Mod (plugin) hooks: `$.ui.status`, `ui.render`, `$.ui.toast` |
+| How it runs | A new process per refresh; JSON payload on stdin; stdout is the line | A new process per refresh; JSON payload on stdin | One long-running MCP stdio server; Codex calls `resources/read` and the snapshot arrives in `params._meta["com.openai/codex-statusline-state"]` | In-process TypeScript |
+| Output | Text with ANSI colours, up to 5 lines | Text with ANSI colours, several lines | A JSON UI tree (`row`, `text`, `bold`, `italic`, `link`) with theme colours; no ANSI | React-style components |
+| Context data | `context_window.{context_tokens, context_window_size, used_percentage}` | Claude Code-compatible `context_window.*` | `thread.usage.context.{used_tokens, context_window_size, used_percentage}` | `$.session.usage().context` |
+| Plan quota | Not in the payload. One **monthly** window from `agent usage --json` (`usedPercent`, `resetsAt`) | Not used from the payload here. Per model **group** (Gemini; Claude and GPT), each with **5-hour** and **weekly** windows, from `agy usage --json` (`remaining_fraction`, `reset_time`) | In the snapshot: `account.rate_limits[]`, each with `primary_limit` / `secondary_limit` (`used_percent`, `window_minutes`, `resets_at` in Unix seconds) | `rateLimits[]` (`five_hour`, `seven_day`, `spend_limit`) with `percentUsed` |
+| How the CLI words quota | `Monthly limit: 19%`, which is the **used** share, though the text doesn't say so | `Weekly Limit Remaining 98%`, the **remaining** share | `used_percent`, which can exceed 100 | `5h 23%`, the used share |
+| Time limit | 10 s per run, then `[status line: timed out]` | Short. A slow run is killed and logged as `exit status 1`; it stops after 30 failures | 1 s per read. An error or timeout stops polling until the provider is selected again in `/statusline` | n/a |
+| Refresh | On state changes, continuously during a turn (debounced 300 ms), plus `refresh_interval` | On session events | Every ~1 s after a successful read | `session.start`, `turn.complete` |
+| How the command starts on Windows | A bare program path, started directly. A command line with arguments fails | A full command line with arguments works | `command` + `args` from `[mcp_servers.<name>]` | n/a |
 
 ## What was found while debugging
 
-1. **"Monthly limit: 19%" doesn't say whether 19% is used or left.** `agent usage --json` names the field `usedPercent`, so it is the used share. agy reports the opposite: `remaining_fraction`, labelled "Remaining". Every bar here shows both numbers so the direction is never in doubt.
+1. **"Monthly limit: 19%" doesn't say whether 19% is used or left.** `agent usage --json` names the field `usedPercent`, so it is the used share. agy reports the opposite (`remaining_fraction`, labelled "Remaining"), and Codex reports `used_percent`. Every bar here shows both numbers so the direction is never in doubt.
 
-2. **The Grok CLI output can't be changed directly.** `agent`, `grok` and `cursor-agent` are thin `.ps1`/`.cmd` launchers around one compiled `agent-host.exe`. The `usage` view is therefore a separate script. It can also be hooked into the launchers so that a bare `agent usage` goes through it:
+2. **The Grok CLI output can't be changed directly.** `agent`, `grok` and `cursor-agent` are thin `.ps1`/`.cmd` launchers around one compiled `agent-host.exe`. The bar view is therefore a separate script. It can be hooked into the launchers so that a bare `agent usage` goes through it:
 
    ```powershell
-   # agent-usage-bar (add just before `& $exe @args` in agent.ps1 / grok.ps1 / cursor-agent.ps1)
+   # add just before `& $exe @args` in agent.ps1 / grok.ps1 / cursor-agent.ps1
    if ($args.Count -eq 1 -and $args[0] -eq 'usage') { & "$env:USERPROFILE\.local\bin\agent-usage-bar.ps1" -Exe $exe; exit $LASTEXITCODE }
    ```
 
    CLI updates rewrite those launchers and drop the hook, which is why `install.ps1` doesn't add it and the standalone `usage` command exists.
 
-3. **Grok error: script not found, backslashes gone.** With a command like `powershell -File C:\Users\me\.grok\statusline-usage.ps1`, Git Bash consumed the backslashes and PowerShell looked for `C:Usersme.grokstatusline-usage.ps1`. Forward slashes (`C:/Users/me/...`) work in Git Bash, cmd and PowerShell.
+3. **Grok error: script not found, backslashes gone.** With `powershell -File C:\Users\me\.grok\statusline-usage.ps1`, Git Bash consumed the backslashes and PowerShell looked for `C:Usersme.grokstatusline-usage.ps1`. Forward slashes (`C:/Users/me/...`) work in Git Bash, cmd and PowerShell.
 
-4. **Grok error: `could not start the script: The filename, directory name, or volume label syntax is incorrect. (os error 123)`.** Even with forward slashes, Grok on Windows started the whole command line, arguments included, as a single program path. The fix is an argument-free launcher, `statusline-usage.cmd`, with the config set to just its path:
+4. **Grok error: `could not start the script: The filename, directory name, or volume label syntax is incorrect. (os error 123)`.** Even with forward slashes, Grok on Windows started the whole command line, arguments included, as a single program path. The fix is an argument-free launcher, `statusline-usage.cmd`, with the config set to just its path.
 
-   ```toml
-   command = 'C:/Users/<you>/.grok/statusline-usage.cmd'
-   ```
+5. **agy error: `command failed: exit status 1 (stderr: )`, logged as `failure 1/30`.** The script was being killed, not failing: a Go program that kills a child process on Windows reports `exit status 1` with empty stderr. The cause was `agy usage --json`, which starts a second copy of the roughly 300 MB `agy.exe` and takes about 2.2 s. The script now draws immediately from a cache. When the cache is older than 2 minutes, it starts `statusline-refresh.ps1` as a hidden, detached process, guarded by a lock file so only one runs at a time. A run takes about 0.4–0.5 s.
 
-5. **agy error: `command failed: exit status 1 (stderr: )`, logged as `failure 1/30`.** The script was being killed, not failing: a Go program that kills a child process on Windows reports `exit status 1` with empty stderr. The cause was `agy usage --json`, which starts a second copy of the roughly 300 MB `agy.exe` and takes about 2.2 s, too long for a status line run. The script now draws immediately from a cached copy of the quota. When the cache is older than 2 minutes, it starts `statusline-refresh.ps1` as a hidden, detached process, guarded by a lock file so only one runs at a time. A status line run takes about 0.4–0.5 s.
+6. **Codex: no shelling out inside a read.** Codex gives each read one second and stops polling after a single error or timeout. The provider is a long-running process (PowerShell starts once), and everything it shows comes from the snapshot Codex sends, so no read starts another program.
 
-6. **Grok's 10 s limit and busy turns.** Grok re-runs the script continuously during a turn. The plan figures are cached for 5 minutes, and `refresh_interval = 300` updates them while a session sits idle.
+7. **Codex's custom status lines are an experimental, MCP-based feature.** The protocol is documented only in the `create-statusline` skill bundled inside `codex.exe` (`SKILL.md`, a Python starter and `statusline.d.ts`). The provider here follows that protocol: one tool advertising a `statusline` entrypoint via `_meta["openai/ui"]`, and `resources/read` returning a JSON UI tree.
 
-7. **Dim "used" cells looked the same as grey "remaining" cells.** The session-awareness palette dims everything below 60%, which made a 20% bar unreadable. Filled cells are green below 60%; the text keeps the dim style.
+8. **Cline has nothing to hook into.** See [Cline](#cline-not-supported). The `statusLine` schema inside `cline.exe` comes from the bundled Claude Agent SDK, not from Cline's TUI.
 
-8. **Windows PowerShell 5.1 encoding.** The block characters are built from code points (`[char]0x2588`, `[char]0x2591`) and the scripts set `[Console]::OutputEncoding` to UTF-8. Literal glyphs in a BOM-less `.ps1` can be misread by PowerShell 5.1.
+9. **Grok's 10 s limit and busy turns.** Grok re-runs the script continuously during a turn. The plan figures are cached for 5 minutes, and `refresh_interval = 300` updates them while a session sits idle.
 
-9. **Checking the config.** `grok inspect` lists problems in `[ui.status_line]`. agy writes status line failures to `%USERPROFILE%\.gemini\antigravity-cli\log\cli-*.log` (search for `statusline`).
+10. **Dim "used" cells looked the same as grey "remaining" cells.** The session-awareness palette dims everything below 60%, which made a 20% bar unreadable. Filled cells are green below 60%; the text keeps the dim style.
 
-## Testing a status line without opening the agent
+11. **Windows PowerShell 5.1 encoding.** The block characters are built from code points (`[char]0x2588`, `[char]0x2591`), and output is UTF-8 without a BOM. Literal glyphs in a BOM-less `.ps1` can be misread by PowerShell 5.1, and a BOM on stdout breaks Codex's JSON-RPC parsing.
 
-Pipe a sample payload in from cmd:
+## Testing without opening the agent
+
+From cmd:
 
 ```bat
+rem Grok
 echo {"context_window":{"context_window_size":200000,"context_tokens":82400,"used_percentage":41},"cost":{"total_cost_usd":1.37}} | "%USERPROFILE%\.grok\statusline-usage.cmd"
 
+rem agy
 echo {"model":{"display_name":"Gemini 4 Neon"},"context_window":{"context_window_size":1000000,"used_percentage":12}} | powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.gemini\antigravity-cli\statusline-usage.ps1"
+
+rem Codex: the provider answers MCP JSON-RPC, one request per line
+echo {"jsonrpc":"2.0","id":1,"method":"tools/list"} | powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.codex\statusline\statusline-provider.ps1"
+```
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Grok: `[status line: could not start the script: ... (os error 123)]` | The command has arguments. Point it at `statusline-usage.cmd` alone (finding 4). |
+| Grok: `The argument 'C:Users...' to the -File parameter does not exist` | Backslashes were stripped. Use forward slashes (finding 3). |
+| Grok: `[ui.status_line] ...` message in the row | Run `grok inspect` to see which key it couldn't read. |
+| Grok: nothing shows | Grok reads the setting at startup: restart it. The row doesn't render on the welcome screen. |
+| agy: `Statusline error: command failed: exit status 1 (stderr: )` | The run took too long. Make sure the installed script is the cached version (finding 5), then restart agy or run `/statusline`. |
+| agy: `quota unavailable` | The first refresh is still running, or `agy usage --json` failed. Run it by hand to check sign-in. |
+| Codex: footer falls back to the default | Press F2 to see the failed read. Check that `tui_extensions_statusline` is `true` in `codex features list` and that the provider is selected in `/statusline`. After an error, select it again to restart polling. |
+| Codex: provider not listed in `/statusline` | Start a new conversation after `codex mcp add`, so Codex connects to the server. |
+| `usage` not found | Open a new cmd window after installing, or add `%USERPROFILE%\.local\bin` to `PATH`. |
+| Wrong numbers | Compare with the CLI: `agent usage --json`, `agy usage --json`, or Codex `/status`. |
+
+Logs: Grok writes to `%USERPROFILE%\.grok\logs\unified.jsonl`; agy to `%USERPROFILE%\.gemini\antigravity-cli\log\cli-*.log` (search for `statusline`).
+
+## Removing it
+
+- **Grok**: delete the `[ui.status_line]` block from `config.toml`, or set `type = "disabled"`.
+- **agy**: delete the `statusLine` key from `settings.json`, or turn it off with `/statusline`.
+- **Codex**: `codex mcp remove session-awareness-statusline`, then `codex features disable tui_extensions_statusline`.
+- **Claude Code**: `claude plugin uninstall session-awareness`.
+- **`usage`**: delete `%USERPROFILE%\.local\bin\usage.cmd` and `agent-usage-bar.ps1`.
+
+The `.bak-<timestamp>` files next to each config hold the version from before installation.
+
+## Privacy and safety
+
+- The scripts read only what each agent hands them, plus each CLI's own `usage --json` output. They make no network calls of their own and send nothing anywhere.
+- Caches (`statusline-usage-cache.json`) store only quota percentages and reset times. The agy script also keeps the last payload it received in `statusline-last-payload.json` for debugging. That file can contain the working directory and session ID, and it stays on your machine.
+- The scripts run with `-ExecutionPolicy Bypass` for that one process only; your system execution policy is unchanged.
+- `install.ps1` changes only the files listed above and backs each one up first.
+
+## Repository layout
+
+```
+agent-statusline/
+├── install.ps1                      Installs Grok, agy, Codex and the `usage` command (backs up configs)
+├── grok/
+│   ├── statusline-usage.ps1         Status line script (reads Grok's JSON payload on stdin)
+│   ├── statusline-usage.cmd         Argument-free launcher; Grok's config points here
+│   ├── config.example.toml          The [ui.status_line] block
+│   └── cli-usage/
+│       ├── agent-usage-bar.ps1      Used/remaining bar for `usage --json`
+│       └── usage.cmd                One-word `usage` command for cmd
+├── agy/
+│   ├── statusline-usage.ps1         Status line script (never blocks; draws from cache)
+│   ├── statusline-refresh.ps1       Detached quota refresher
+│   └── settings.example.json        The statusLine block
+├── codex/
+│   └── statusline-provider.ps1      MCP status line provider (newline-delimited JSON-RPC over stdio)
+└── claude/
+    └── session-awareness/           Claude Code mod (plugin): status line, band above the prompt, toasts
 ```
 
 ## License

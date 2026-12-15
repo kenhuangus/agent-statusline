@@ -1,11 +1,11 @@
-# install.ps1 - install the status lines for Grok Build / Cursor agent and agy (Antigravity CLI),
+# install.ps1 - install the status lines for Grok Build / Cursor agent, agy (Antigravity CLI) and Codex CLI,
 # plus the one-word `usage` command. Windows PowerShell 5.1+. Backs up every config it touches.
 #
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1            # everything
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Only grok # grok | agy | usage
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Only grok # grok | agy | codex | usage
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'grok', 'agy', 'usage')]
+    [ValidateSet('all', 'grok', 'agy', 'codex', 'usage')]
     [string]$Only = 'all'
 )
 $ErrorActionPreference = 'Stop'
@@ -55,6 +55,29 @@ if ($Only -in 'all', 'agy') {
             [IO.File]::WriteAllText($cfg, ($json | ConvertTo-Json -Depth 20))
             Write-Host "  added statusLine to $cfg"
         }
+    }
+}
+
+if ($Only -in 'all', 'codex') {
+    Write-Host 'Codex CLI status line provider'
+    $cdir = Join-Path $env:USERPROFILE '.codex'
+    if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { Write-Warning '  codex not found on PATH - is the Codex CLI installed? Skipping.' }
+    else {
+        $dst = Join-Path $cdir 'statusline'
+        New-Item -ItemType Directory -Force $dst | Out-Null
+        Copy-Item "$here\codex\statusline-provider.ps1" $dst -Force
+        Backup-File (Join-Path $cdir 'config.toml')
+        & codex features enable tui_extensions_statusline | Out-Null
+        Write-Host '  enabled experimental feature tui_extensions_statusline'
+        $null = & codex mcp get session-awareness-statusline 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host '  MCP server session-awareness-statusline already registered'
+        } else {
+            $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            & codex mcp add session-awareness-statusline -- $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dst 'statusline-provider.ps1') | Out-Null
+            Write-Host '  registered MCP server session-awareness-statusline'
+        }
+        Write-Host '  In Codex: /statusline > Choose a status line provider > Session awareness'
     }
 }
 
